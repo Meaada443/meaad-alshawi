@@ -25,6 +25,9 @@ input,select,textarea{padding:10px;border:1px solid var(--line);border-radius:10
 .wrap{max-width:1200px;margin:auto;padding:20px}
 header{background:var(--navy);color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
 header h1{margin:0;font-size:19px}.hb{display:flex;gap:8px;align-items:center}.rl{font-size:13px;opacity:.85}
+.bellb{position:relative;font-size:17px;padding:4px 10px}.bdg{position:absolute;top:-6px;left:-6px;min-width:18px;height:18px;border-radius:9px;background:#e53935;color:#fff;font-size:11px;line-height:18px;text-align:center;padding:0 4px;font-weight:700}.bdg:empty,.bdg.z{display:none}
+.nt{display:flex;gap:10px;padding:10px 6px;border-bottom:1px solid #e2e2e2;cursor:pointer;align-items:flex-start}.nt:hover{background:#f4f4f4}.nt.un{background:#eef3ff}.nt .ic{font-size:20px;line-height:1.2}.nt b{font-size:14px}.nt small{display:block;color:#6f7377}.nt .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 .sm{background:#ffffff26;color:#fff;border:0;padding:6px 14px;border-radius:8px;cursor:pointer}
 .sm.del{background:#fee2e2;color:var(--late);margin-top:6px}
 .btn{background:var(--run);color:#fff;border:0;padding:11px 22px;border-radius:10px;cursor:pointer;font-weight:700;margin:4px 0}
@@ -161,7 +164,7 @@ async function boot(){
   const {data:p}=await sb.from("profiles").select("role,name,job").eq("id",S.user.id).maybeSingle();
   S.role=p?.role||"none";S.name=p?.name||"";S.job=p?.job||"";
   if(adm())await Promise.all([loadMembers(),loadStaff(),loadWs(),cntReq()]);
-  await loadAbout();await initPush();await load();
+  await loadAbout();await initPush();await load();loadNotes();if(!S.np)S.np=setInterval(()=>{if(!document.hidden&&S.user)loadNotes()},90000);
   if(!S.rt)startLive();
   const h=location.hash.slice(1);
   if(h==="about"||(h==="book"&&S.role==="client"))nav(h);
@@ -228,12 +231,54 @@ async function loadE(){
   S.entries=data||[];await sign(S.entries.map(e=>e.file_path));
 }
 
+/* ===== جرس التنبيهات داخل الموقع ===== */
+const NK={updates:["📷","تحديث جديد"],reports:["📄","تقرير جديد"],messages:["💬","رسالة جديدة"],internal:["🔒","رسالة للموظفين"],req:["🛎️","طلب خدمة جديد"]};
+const nsKey=()=>"nseen_"+(S.user?.id||"");
+const nSeen=()=>{try{return localStorage.getItem(nsKey())||""}catch(e){return ""}};
+const nUnread=()=>(S.notes||[]).filter(n=>n.created_at>nSeen()).length;
+async function loadNotes(){
+  try{
+    let q=sb.from("entries").select("id,project_id,kind,body,author_name,created_at,file_type").neq("author_id",S.user.id).order("created_at",{ascending:false}).limit(60);
+    const {data}=await q;let L=(data||[]).map(e=>({...e}));
+    if(adm()){
+      const {data:r}=await sb.from("service_requests").select("id,service,created_at,status").eq("status","new").order("created_at",{ascending:false}).limit(20);
+      (r||[]).forEach(x=>L.push({id:"r"+x.id,kind:"req",body:x.service,author_name:"عميل",created_at:x.created_at}));
+    }
+    L.sort((a,b)=>a.created_at<b.created_at?1:-1);S.notes=L.slice(0,60);
+  }catch(e){S.notes=S.notes||[]}
+  updBadge();
+}
+function updBadge(){const b=document.getElementById("bdg");if(!b)return;const n=nUnread();b.textContent=n>99?"99+":n||"";b.classList.toggle("z",!n)}
+function bellBtn(){const n=nUnread();return `<button class="sm bellb" onclick="openBell()" title="التنبيهات">🔔<span id="bdg" class="bdg${n?"":" z"}">${n>99?"99+":n||""}</span></button> `}
+function ago(t){const m=Math.floor((Date.now()-new Date(t))/60000);if(m<1)return "الآن";if(m<60)return "قبل "+m+" دقيقة";const h=Math.floor(m/60);if(h<24)return "قبل "+h+" ساعة";return new Date(t).toLocaleDateString("ar")}
+function bellHtml(){
+  const seen=S.bellSeen??nSeen();
+  const rows=(S.notes||[]).map((n,i)=>{
+    const k=NK[n.kind]||["🆕","جديد"],pn=n.kind==="req"?"":(S.projects.find(x=>x.id===n.project_id)?.name||"");
+    const t=(n.body||"").trim()||(n.file_type?.startsWith("image")?"📷 صورة":n.file_type?"📎 ملف":"");
+    return `<div class="nt${n.created_at>seen?" un":""}" onclick="openNote(${i})"><div class="ic">${k[0]}</div><div class="tx"><b>${k[1]}${pn?" · "+esc(pn):""}</b><small>${esc(n.author_name||"")} · ${ago(n.created_at)}</small><div style="overflow:hidden;text-overflow:ellipsis">${esc(t.slice(0,90))}</div></div></div>`;
+  }).join("")||'<div class="note">لا توجد تنبيهات.</div>';
+  return `<div class="modal" onclick="if(event.target===this)closeBell()"><div class="box"><h3>🔔 التنبيهات</h3>${rows}<div class="acts" style="margin-top:12px"><button class="btn alt" onclick="markAllRead()">تعليم الكل كمقروء</button><button class="btn alt" onclick="closeBell()">إغلاق</button></div></div></div>`;
+}
+function openBell(){S.bellSeen=nSeen();S.bell=true;render()}
+function closeBell(){S.bell=false;delete S.bellSeen;render()}
+function markAllRead(){try{localStorage.setItem(nsKey(),new Date().toISOString())}catch(e){}S.bellSeen=nSeen();render()}
+async function openNote(i){
+  const n=(S.notes||[])[i];if(!n)return;
+  try{const t=(S.notes||[])[0]?.created_at;if(t)localStorage.setItem(nsKey(),t)}catch(e){}
+  S.bell=false;delete S.bellSeen;
+  if(n.kind==="req"){S.cur=null;return nav("reqs")}
+  S.modal=null;S.cred=null;S.cur=n.project_id;
+  S.tab=TABS.find(t=>t.k===n.kind&&has(t.see))?n.kind:firstTab();
+  await loadE();await loadPW();render();scrollTo(0,0);
+}
+
 /* ===== العرض ===== */
 function render(){
   const hd=`<header><h1><a href="index.html" title="الرئيسية" style="display:inline-block;line-height:0"><img class="lg" src="logo-white.png" alt="بيوت"></a></h1><div class="hb"><span class="rl">${esc(S.name)} · ${esc(S.job||ROLES[S.role]||"")}</span>
-  <button class="sm" onclick="location.href='index.html'">الرئيسية</button> <button class="sm" onclick="out()">خروج</button></div></header>`;
+  ${S.role!=="none"?bellBtn():""}<button class="sm" onclick="location.href='index.html'">الرئيسية</button> <button class="sm" onclick="out()">خروج</button></div></header>`;
   const b=S.role==="none"?'<div class="box note">حسابك بدون صلاحيات، تواصل مع مدير الشركة.</div>':S.cur?proj():home();
-  $("app").innerHTML=hd+'<div class="wrap">'+navHtml()+b+'</div>'+(S.modal||S.cred?modalHtml():"");
+  $("app").innerHTML=hd+'<div class="wrap">'+navHtml()+b+'</div>'+(S.modal||S.cred?modalHtml():"")+(S.bell?bellHtml():"");
 }
 function card(p){
   const u=cu(p);
@@ -686,9 +731,9 @@ async function delGal(id,path){
 function toast(m){const d=document.createElement("div");d.textContent=m;d.style.cssText="position:fixed;top:max(14px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:#44474a;color:#fff;padding:12px 20px;border-radius:12px;z-index:99;box-shadow:0 6px 20px #0006;max-width:90%;text-align:center";document.body.appendChild(d);setTimeout(()=>d.remove(),5000)}
 function startLive(){
   S.rt=sb.channel("live")
-   .on("postgres_changes",{event:"INSERT",schema:"public",table:"service_requests"},p=>{if(!adm())return;S.newReq++;toast("🔔 طلب خدمة جديد: "+p.new.service);if(S.modal==="reqs")nav("reqs");else if(!document.activeElement?.closest?.(".modal"))render()})
+   .on("postgres_changes",{event:"INSERT",schema:"public",table:"service_requests"},p=>{if(!adm())return;S.newReq++;loadNotes();toast("🔔 طلب خدمة جديد: "+p.new.service);if(S.modal==="reqs")nav("reqs");else if(!document.activeElement?.closest?.(".modal"))render()})
    .on("postgres_changes",{event:"INSERT",schema:"public",table:"entries"},async p=>{
-     const e=p.new;if(e.author_id===S.user.id)return;
+     const e=p.new;if(e.author_id===S.user.id)return;loadNotes();
      if(S.cur&&e.project_id===S.cur&&e.kind===S.tab&&!S.modal&&!$("tx")?.value){await loadE();render()}
      else toast("🆕 تحديث جديد في: "+(S.projects.find(x=>x.id===e.project_id)?.name||"مشروع"))})
    .subscribe();
